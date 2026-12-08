@@ -112,6 +112,14 @@ export default function ChemiScreen() {
     }
   }
 
+  // تحديث حالة الموديلات (🟢/🔴) كل ما الطالب يفتح قائمة الاختيار، من غير ما نغيّر الموديل المختار
+  async function refreshModels() {
+    try {
+      const data = await apiCall('/ai/models', {}, CHEMI_BASE_URL);
+      if (data?.models) setModels(data.models);
+    } catch {}
+  }
+
   async function loadConversations() {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
@@ -402,7 +410,7 @@ export default function ChemiScreen() {
         <TouchableOpacity onPress={() => setShowSidebar(true)} style={styles.iconBtn}>
           <Ionicons name="menu" size={22} color={Colors.primary} />
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => setShowModelPicker(true)} style={styles.modelBtn}>
+        <TouchableOpacity onPress={() => { refreshModels(); setShowModelPicker(true); }} style={styles.modelBtn}>
           <Text style={styles.modelBtnText} numberOfLines={1}>
             {models.find(m => m.id === selectedModel)?.label || (isArabic ? 'اختار موديل' : 'Select model')}
           </Text>
