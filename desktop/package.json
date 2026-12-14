@@ -1,0 +1,37 @@
+{
+  "name": "uofk-chem-desktop",
+  "version": "2.0.0",
+  "description": "UofK Chem for Windows (offline)",
+  "main": "main.js",
+  "author": "UofK Chem",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.uofkchem.desktop",
+    "productName": "UofK Chem",
+    "directories": { "output": "dist-exe", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "package.json", "web/**/*", "build/icon.png"],
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "artifactName": "UofK-Chem-Setup-${version}.${ext}"
+    },
+    "portable": { "artifactName": "UofK-Chem-Portable-${version}.${ext}" }
+  }
+}
