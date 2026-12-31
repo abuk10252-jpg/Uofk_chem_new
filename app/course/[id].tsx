@@ -7,7 +7,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { Colors } from '../../src/constants/colors';
-import { apiCall, apiDelete, uploadFile } from '../../src/utils/api';
+import { apiCall, apiDelete, uploadFile, CHEMI_BASE_URL } from '../../src/utils/api';
 import * as DocumentPicker from 'expo-document-picker';
 import { confirmAction } from '../../src/utils/confirmAction';
 import { openFileOfflineAware, isFileCached, downloadAndCacheFile } from '../../src/utils/fileCache';
@@ -52,6 +52,7 @@ export default function CourseDetailScreen() {
   const [autoOpenedFile, setAutoOpenedFile] = useState(false);
   // الفولدر المفتوح حالياً - null يعني إحنا في قائمة الفولدرات مش جوه واحد منهم
   const [activeFolder, setActiveFolder] = useState<string | null>(null);
+  const [activeSubject, setActiveSubject] = useState<string | null>(null);
   // الملفات اللي بتتحمل دلوقيت (بنوريها دائرة تحميل) والملفات المحفوظة أوفلاين
   // (بنوريها زرار "فتح" بدل "تنزيل")
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
@@ -126,23 +127,54 @@ export default function CourseDetailScreen() {
   // تجميع الملفات في فولدرات
   function getGroupedFiles(): FolderSection[] {
     const grouped: Record<string, FileItem[]> = {};
-
     files.forEach(file => {
-      const folder = file.folder || 'General';
-      if (!grouped[folder]) grouped[folder] = [];
-      grouped[folder].push(file);
+      const raw = String(file.folder || 'Unclassified').trim();
+      const subject = raw.includes(' / ') ? raw.split(' / ')[0].trim() : 'Unclassified';
+      if (!grouped[subject]) grouped[subject] = [];
+      grouped[subject].push(file);
     });
+    return Object.keys(grouped).sort((a, b) => a.localeCompare(b)).map(title => ({ title, data: grouped[title] }));
+  }
 
-    return Object.keys(grouped).map(folder => ({
-      title: folder,
-      data: grouped[folder],
-    }));
+  function getSubjectFolders(subject: string): FolderSection[] {
+    const grouped: Record<string, FileItem[]> = {};
+    files.filter(file => {
+      const raw = String(file.folder || 'Unclassified');
+      return (raw.includes(' / ') ? raw.split(' / ')[0].trim() : 'Unclassified') === subject;
+    }).forEach(file => {
+      const raw = String(file.folder || 'Unclassified');
+      const category = raw.includes(' / ') ? raw.split(' / ').slice(1).join(' / ').trim() : 'Needs review';
+      if (!grouped[category]) grouped[category] = [];
+      grouped[category].push(file);
+    });
+    return Object.keys(grouped).sort((a, b) => a.localeCompare(b)).map(title => ({ title, data: grouped[title] }));
   }
 
   // الفولدرات الموجودة في الملفات
   function getExistingFolders(): string[] {
     const folders = new Set(files.map(f => f.folder || 'General'));
     return Array.from(folders);
+  }
+
+  async function handleSmartReorganize() {
+    Alert.alert(
+      isArabic ? 'إعادة ترتيب ذكية' : 'Smart organization',
+      isArabic ? 'سيتم تحليل النص الداخلي للملفات المفهرسة. الملفات غير الواضحة ستبقى دون نقل.' : 'CHEMI will analyze indexed file contents. Unclear files will not be moved.',
+      [
+        { text: isArabic ? 'إلغاء' : 'Cancel', style: 'cancel' },
+        { text: isArabic ? 'ابدأ' : 'Start', onPress: async () => {
+          try {
+            setUploading(true);
+            if (!CHEMI_BASE_URL) throw new Error('EXPO_PUBLIC_CHEMI_API_URL غير مضبوط');
+            const result = await apiCall('/ingest/reorganize-course', { method: 'POST', body: JSON.stringify({ course_id: id }) }, CHEMI_BASE_URL);
+            await fetchCourse();
+            Alert.alert(isArabic ? 'اكتمل التحليل' : 'Analysis complete', `${isArabic ? 'تم نقل' : 'Moved'} ${result?.moved || 0} · ${isArabic ? 'تحتاج مراجعة' : 'Need review'} ${result?.needs_review || 0}`);
+          } catch (e: any) {
+            Alert.alert(isArabic ? 'تعذر إعادة التنظيم' : 'Organization failed', e?.message || 'Unknown error');
+          } finally { setUploading(false); }
+        }}
+      ]
+    );
   }
 
   async function handleUpload(folder: string) {
@@ -350,7 +382,7 @@ export default function CourseDetailScreen() {
       <TouchableOpacity
         style={styles.folderCard}
         activeOpacity={0.7}
-        onPress={() => setActiveFolder(item.title)}
+        onPress={() => setActiveSubject(item.title)}
       >
         <View style={styles.folderCardIcon}>
           <Ionicons name={getFolderIcon(item.title) as any} size={22} color={Colors.accent} />
@@ -439,6 +471,13 @@ export default function CourseDetailScreen() {
               </Text>
             </>
           )}
+        </TouchableOpacity>
+      )}
+
+      {isAdmin && files.length > 0 && (
+        <TouchableOpacity style={[styles.uploadBtn, { backgroundColor: Colors.primary, marginTop: 8 }]} onPress={handleSmartReorganize} disabled={uploading}>
+          <Ionicons name="sparkles" size={19} color="#FFF" />
+          <Text style={styles.uploadText}>{isArabic ? 'إعادة ترتيب ذكية حسب المحتوى' : 'Smart organize by content'}</Text>
         </TouchableOpacity>
       )}
 
@@ -591,33 +630,23 @@ export default function CourseDetailScreen() {
             </Text>
           )}
         </View>
+      ) : activeSubject === null ? (
+        <FlatList data={groupedFiles} keyExtractor={section => section.title} renderItem={renderFolderCard} contentContainerStyle={styles.listContent} />
       ) : activeFolder === null ? (
-        // قائمة الفولدرات
         <FlatList
-          data={groupedFiles}
+          data={getSubjectFolders(activeSubject)}
           keyExtractor={section => section.title}
-          renderItem={renderFolderCard}
+          renderItem={({ item }) => <TouchableOpacity style={styles.folderCard} onPress={() => setActiveFolder(item.title)}><View style={styles.folderCardIcon}><Ionicons name={getFolderIcon(item.title) as any} size={22} color={Colors.accent} /></View><View style={{ flex: 1 }}><Text style={styles.folderCardTitle}>{item.title}</Text><Text style={styles.folderCardCount}>{item.data.length} {isArabic ? 'ملف' : 'files'}</Text></View><Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} /></TouchableOpacity>}
           contentContainerStyle={styles.listContent}
+          ListHeaderComponent={<TouchableOpacity style={styles.folderBackRow} onPress={() => setActiveSubject(null)}><Ionicons name="arrow-back" size={18} color={Colors.accent} /><Text style={styles.folderBackText}>{isArabic ? 'كل المواد' : 'All subjects'}</Text><Text style={styles.folderBackTitle}>· {activeSubject}</Text></TouchableOpacity>}
         />
       ) : (
-        // جوه فولدر معيّن - قائمة الملفات بتاعته بس
         <FlatList
-          data={groupedFiles.find(g => g.title === activeFolder)?.data || []}
+          data={getSubjectFolders(activeSubject).find(g => g.title === activeFolder)?.data || []}
           keyExtractor={item => item.id}
           renderItem={renderFile}
           contentContainerStyle={styles.listContent}
-          ListHeaderComponent={
-            <TouchableOpacity
-              style={styles.folderBackRow}
-              onPress={() => setActiveFolder(null)}
-            >
-              <Ionicons name="arrow-back" size={18} color={Colors.accent} />
-              <Text style={styles.folderBackText}>
-                {isArabic ? 'كل المجلدات' : 'All folders'}
-              </Text>
-              <Text style={styles.folderBackTitle}>· {activeFolder}</Text>
-            </TouchableOpacity>
-          }
+          ListHeaderComponent={<TouchableOpacity style={styles.folderBackRow} onPress={() => setActiveFolder(null)}><Ionicons name="arrow-back" size={18} color={Colors.accent} /><Text style={styles.folderBackText}>{isArabic ? 'رجوع للمادة' : 'Back to subject'}</Text><Text style={styles.folderBackTitle}>· {activeSubject} / {activeFolder}</Text></TouchableOpacity>}
         />
       )}
     </View>
