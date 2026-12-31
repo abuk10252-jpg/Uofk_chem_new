@@ -166,9 +166,60 @@ export default function CourseDetailScreen() {
           try {
             setUploading(true);
             if (!CHEMI_BASE_URL) throw new Error('EXPO_PUBLIC_CHEMI_API_URL غير مضبوط');
-            const result = await apiCall('/ingest/reorganize-course', { method: 'POST', body: JSON.stringify({ course_id: id }) }, CHEMI_BASE_URL);
-            await fetchCourse();
-            Alert.alert(isArabic ? 'اكتمل التحليل' : 'Analysis complete', `${isArabic ? 'تم نقل' : 'Moved'} ${result?.moved || 0} · ${isArabic ? 'تحتاج مراجعة' : 'Need review'} ${result?.needs_review || 0}`);
+            // CHEMI_BASE_URL already ends with /api; the ingest router is mounted at /api/ai/ingest.
+            const preview = await apiCall('/ai/ingest/reorganize-course', {
+              method: 'POST',
+              body: JSON.stringify({ course_id: id, mode: 'preview' }),
+            }, CHEMI_BASE_URL);
+
+            const ready = Number(preview?.ready || 0);
+            const needsReview = Number(preview?.needs_review || 0);
+            const scanned = Number(preview?.scanned || 0);
+            const sample = Array.isArray(preview?.details)
+              ? preview.details
+                  .filter((item: any) => item?.status === 'ready')
+                  .slice(0, 5)
+                  .map((item: any) => `• ${item.name || item.file_id}: ${item.old_folder || 'General'} → ${item.new_folder || 'Needs review'}`)
+                  .join('\n')
+              : '';
+
+            if (ready === 0) {
+              Alert.alert(
+                isArabic ? 'نتيجة الفحص' : 'Scan result',
+                `${isArabic ? 'تم فحص' : 'Scanned'} ${scanned} · ${isArabic ? 'تحتاج مراجعة' : 'Need review'} ${needsReview}\n${isArabic ? 'لم يتم نقل أي ملف.' : 'No files were moved.'}`
+              );
+              return;
+            }
+
+            Alert.alert(
+              isArabic ? 'مراجعة خطة إعادة التنظيم' : 'Review organization plan',
+              `${isArabic ? 'الملفات المفحوصة' : 'Scanned'}: ${scanned}\n${isArabic ? 'جاهزة للنقل' : 'Ready to move'}: ${ready}\n${isArabic ? 'تحتاج مراجعة' : 'Need review'}: ${needsReview}\n\n${sample}${ready > 5 ? '\n…' : ''}\n\n${isArabic ? 'هل توافق على تطبيق إعادة التنظيم؟' : 'Apply this organization now?'}`,
+              [
+                { text: isArabic ? 'إلغاء' : 'Cancel', style: 'cancel' },
+                {
+                  text: isArabic ? 'موافق، نفّذ' : 'Approve and apply',
+                  style: 'default',
+                  onPress: async () => {
+                    try {
+                      setUploading(true);
+                      const applied = await apiCall('/ai/ingest/reorganize-course', {
+                        method: 'POST',
+                        body: JSON.stringify({ course_id: id, mode: 'apply', confirm: true }),
+                      }, CHEMI_BASE_URL);
+                      await fetchCourse();
+                      Alert.alert(
+                        isArabic ? 'اكتمل التنظيم' : 'Organization complete',
+                        `${isArabic ? 'تم تحديث' : 'Updated'} ${applied?.moved || 0} · ${isArabic ? 'تحتاج مراجعة' : 'Need review'} ${applied?.needs_review || 0}`
+                      );
+                    } catch (applyError: any) {
+                      Alert.alert(isArabic ? 'فشل تنفيذ النقل' : 'Apply failed', applyError?.message || 'Unknown error');
+                    } finally {
+                      setUploading(false);
+                    }
+                  },
+                },
+              ]
+            );
           } catch (e: any) {
             Alert.alert(isArabic ? 'تعذر إعادة التنظيم' : 'Organization failed', e?.message || 'Unknown error');
           } finally { setUploading(false); }
